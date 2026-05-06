@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# newwin [--join|-j] [name]
+#
+# Opens a 3-pane IDE tab in Windows Terminal for a project.
+#
+#   newwin                       # NEW window, current dir's basename
+#   newwin <name>                # NEW window for $MYPROJECTS/<name>
+#   newwin --join <name>         # add a TAB to the current WT window
+#   newwin -j <name>             # short form of --join
+#
+# Requires:  $MYPROJECTS  (absolute path to the projects root)
+# State:     $MYPROJECTS/bin/newwin.json  (registry of known projects + schemes)
+#
+# Each project is locked to one of 10 color schemes on first encounter
+# (scheme = sum(ASCII of name) % 10). Edit newwin.json to override.
+
+set -e
+
+# --- parse flags ---
+JOIN=0
+case "${1:-}" in
+    --join|-j) JOIN=1; shift ;;
+esac
+
+if [ -z "$MYPROJECTS" ]; then
+    echo "newwin: \$MYPROJECTS is not set." >&2
+    echo "        Add to ~/.bashrc:  export MYPROJECTS=\"/mnt/c/Users/barlo/projects\"" >&2
+    exit 1
+fi
+if [ ! -d "$MYPROJECTS" ]; then
+    echo "newwin: \$MYPROJECTS=$MYPROJECTS is not a directory" >&2
+    exit 1
+fi
+
+BIN_DIR="$MYPROJECTS/bin"
+JSON="$BIN_DIR/newwin.json"
+
+SCHEME_NAMES=( Matrix Amber Ocean Synthwave Doom Iceberg Solar Midnight Blossom Neon )
+
+scheme_index() {
+    local name="$1" sum=0 i
+    for (( i=0; i<${#name}; i++ )); do
+        sum=$(( sum + $(printf '%d' "'${name:$i:1}") ))
+    done
+    echo $(( sum % 10 ))
+}
+
+ARG="${1:-$(basename "$(pwd)")}"
+
+# 1. Look up in newwin.json. If found, use stored path + scheme.
+LOOKUP=$(python3 -c "
+import json, sys
+arg = sys.argv[1]
+try:
+    data = json.load(open(sys.argv[2]))
+    p = data.get('projects', {}).get(arg)
+    if p:
+        print(p.get('path', ''))
+        print(p.get('scheme', ''))
+except: pass
+" "$ARG" "$JSON" 2>/dev/null)
+
+TARGET_PATH=$(echo "$LOOKUP" | sed -n 1p)
+TARGET_SCHEME=$(echo "$LOOKUP" | sed -n 2p)
+
+# 2. Not in json → fall back to $MYPROJECTS/<name>
+if [ -z "$TARGET_PATH" ]; then
+    if [ -d "$MYPROJECTS/$ARG" ]; then
+        TARGET_PATH="$MYPROJECTS/$ARG"
+    else
+        echo "newwin: '$ARG' is not in $JSON and \$MYPROJECTS/$ARG is not a directory" >&2
+        exit 1
+    fi
+fi
+
+if [ ! -d "$TARGET_PATH" ]; then
+    echo "newwin: registered path no longer exists: $TARGET_PATH" >&2
+    exit 1
+fi
+
+# 3. Compute scheme if not known yet
+if [ -z "$TARGET_SCHEME" ]; then
+    TARGET_SCHEME=$(scheme_index "$ARG")
+fi
+
+PROFILE="IDE Scheme ${TARGET_SCHEME} (${SCHEME_NAMES[$TARGET_SCHEME]})"
+
+# 4. Lock the assignment in newwin.json (only if not already there)
+python3 -c "
+import json, sys, os
+json_path, arg, target, scheme = sys.argv[1:]
+data = json.load(open(json_path)) if os.path.exists(json_path) else {}
+data.setdefault('projects', {})
+if arg not in data['projects']:
+    data['projects'][arg] = {'path': target, 'scheme': int(scheme)}
+    with open(json_path, 'w') as f: json.dump(data, f, indent=2)
+    print('newwin: registered \"%s\" with scheme %s (%s)' % (arg, scheme, '${SCHEME_NAMES[$TARGET_SCHEME]}'), file=sys.stderr)
+" "$JSON" "$ARG" "$TARGET_PATH" "$TARGET_SCHEME"
+
+# 5. Build a temp bat and run via cmd.exe (most reliable way to invoke wt with ;)
+WIN_PATH=$(wslpath -w "$TARGET_PATH")
+TMPBAT="$BIN_DIR/newwin_temp.bat"
+
+# -w new          → always open a fresh WT window
+# -w $WT_SESSION  → add a tab to THIS exact window (WT injects this GUID into every pane)
+# -w 0            → fallback when $WT_SESSION is unset (e.g. run outside WT)
+if [ "$JOIN" = "1" ]; then
+    WIN_FLAG="-w ${WT_SESSION:-0}"
+else
+    WIN_FLAG="-w new"
+fi
+
+python3 - "$PROFILE" "$ARG" "$WIN_PATH" "$TMPBAT" "$WIN_FLAG" <<'PYEOF'
+import sys
+profile, title, winpath, batpath, winflag = sys.argv[1:]
+p = '"' + profile + '"'
+d = '"' + winpath + '"'
+cmd = (
+    f'wt {winflag} new-tab --profile {p} --title "{title}" -d {d}'
+    f' ; split-pane -V --profile {p} --title "{title}" -d {d}'
+    f' ; move-focus left'
+    f' ; split-pane -H --profile {p} --title "{title}" -d {d}'
+)
+open(batpath, 'w', newline='\r\n').write('@echo off\n' + cmd + '\n')
+PYEOF
+
+cmd.exe /c "$(wslpath -w "$TMPBAT")" >/dev/null

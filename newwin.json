@@ -1,0 +1,25 @@
+{
+  "_doc": "Auto-managed registry of projects newwin has opened. Each project gets a stable color scheme (locked in on first encounter so it never changes). You may edit 'scheme' (0-9) to override; leave path absolute. Schemes: 0=Matrix 1=Amber 2=Ocean 3=Synthwave 4=Doom 5=Iceberg 6=Solar 7=Midnight 8=Blossom 9=Neon",
+  "appearance": {
+    "fontSize": 11,
+    "fontFace": "Cascadia Mono"
+  },
+  "projects": {
+    "Specifications": {
+      "path": "/mnt/c/Users/barlo/projects/Specifications",
+      "scheme": 0
+    },
+    "AutoApply": {
+      "path": "/mnt/c/Users/barlo/projects/AutoApply",
+      "scheme": 7
+    },
+    "Prototyper": {
+      "path": "/mnt/c/Users/barlo/projects/Prototyper",
+      "scheme": 6
+    },
+    "bin": {
+      "path": "/mnt/c/Users/barlo/projects/bin",
+      "scheme": 3
+    }
+  }
+}
